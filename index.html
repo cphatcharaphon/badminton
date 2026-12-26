@@ -26,9 +26,13 @@
   .step output { width:28px; text-align:center; font-weight:600; }
   #myGuests { border:0; margin-top:8px; }
   summary { font-size:18px; font-weight:600; min-height:32px; } details label { display:block; margin-top:10px; }
-  .days { display:grid; grid-template-columns:repeat(7,1fr); gap:6px; } .days button { padding:0; }
+  .cal { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:5px; } .cal button { padding:2px 0; line-height:1.2; }
+  .cal small { display:block; font-size:12px; } .cal .head { min-height:40px; background:var(--bg); font-weight:600; }
+  select { font:inherit; min-height:48px; border:1px solid var(--line); border-radius:10px; background:#fff; color:var(--ink); padding:0 8px; }
+  .paper { white-space:pre-wrap; overflow-wrap:anywhere; background:var(--bg); border-radius:10px; padding:12px; margin:12px 0 0; }
   .full { width:100%; margin-top:10px; }
-  input { font:inherit; font-size:22px; width:100%; min-height:52px; padding:8px 12px; border:1px solid var(--line); border-radius:10px; }
+  .two > * { min-width:0; }
+  input { font:inherit; font-size:22px; width:100%; min-width:0; min-height:52px; padding:8px 12px; border:1px solid var(--line); border-radius:10px; }
   #msg { min-height:26px; color:var(--mute); margin:0 0 8px; } #msg.bad { color:var(--bad); }
 </style>
 </head>
@@ -45,18 +49,21 @@
     <section><h2 id="count"></h2><div id="list"></div></section>
     <div id="admin" hidden>
       <section>
+        <label>คอร์ด (ใส่ตอนไปถึง ไม่ใส่ก็ได้)<input id="court" maxlength="60" autocomplete="off"></label>
+      </section>
+      <section>
         <h2>ส่งเข้ากลุ่ม</h2>
         <button class="full main" id="invite">แชร์ปุ่มลงชื่อ</button>
         <button class="full" id="summary">แชร์รายชื่อวันนี้</button>
       </section>
       <section>
-        <h2>คิดเงิน</h2>
+        <h2>คิดเงินหลังตีเสร็จ</h2>
         <div class="row"><span>ใช้ลูกไป (ลูก)</span><span class="step">
           <button id="lessBalls" aria-label="ลดจำนวนลูก">−</button><output id="balls">0</output><button id="moreBalls" aria-label="เพิ่มจำนวนลูก">+</button>
         </span></div>
         <div class="two">
-          <label>ค่าสนาม (บาท)<input id="courtFee" inputmode="decimal" autocomplete="off"></label>
-          <label>ลูกละ (บาท)<input id="shuttlePrice" inputmode="decimal" autocomplete="off"></label>
+          <label>ค่าสนาม ชม.ละ<input id="rate" inputmode="decimal" autocomplete="off"></label>
+          <label>ลูกละ (บาท)<input id="price" inputmode="decimal" autocomplete="off"></label>
         </div>
         <div id="bill"></div>
         <button class="full main" id="khunthong" disabled>เรียกขุนทอง</button>
@@ -65,18 +72,16 @@
     </div>
     <details id="settings" hidden>
       <summary id="setTitle"></summary>
-      <p>ตีวันไหนบ้าง</p>
-      <div class="days" id="days"></div>
-      <div class="two">
-        <label>เริ่ม<input id="from" type="time"></label>
-        <label>เลิก<input id="to" type="time"></label>
+      <div class="two" id="monthTabs"></div>
+      <p>แตะวันเพื่อเลือก แตะซ้ำเพื่อเปลี่ยน 1 → 2 → 3 ชม. → ไม่ตี<br>แตะชื่อวันด้านบนเพื่อเลือกทั้งเดือน</p>
+      <div class="cal" id="cal"></div>
+      <div id="planList"></div>
+      <button class="full main" id="saveMonth">บันทึก</button>
+      <div id="slip" hidden>
+        <h2 style="margin-top:20px">ใบส่งคอร์ด</h2>
+        <p class="paper" id="slipText"></p>
+        <div class="two"><button class="full" id="slipSend">ส่งใน LINE</button><button class="full" id="slipCopy">คัดลอก</button></div>
       </div>
-      <label>สนาม<input id="court" maxlength="60" autocomplete="off"></label>
-      <div class="two">
-        <label>ค่าสนามต่อครั้ง<input id="setFee" inputmode="decimal" autocomplete="off"></label>
-        <label>ราคาลูกละ<input id="setPrice" inputmode="decimal" autocomplete="off"></label>
-      </div>
-      <button class="full main" id="saveMonth">บันทึกเดือนนี้</button>
     </details>
     <details id="admins" hidden>
       <summary>แอดมินคนอื่น</summary>
@@ -92,12 +97,14 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbz1l3W1BGq11CJ8XDNbE0-6
 
 const $ = id => document.getElementById(id);
 let S, unsaved = 0, balls = 0;
+let plan = {}, planMonth = '', dirty = false; // วันที่กำลังเลือก: { '2027-01-07': { start, hours } }
 const timers = {};
 
 const el = (tag, text, props) => Object.assign(document.createElement(tag), { textContent: text }, props);
 const say = (text, bad) => { $('msg').textContent = text; $('msg').className = bad ? 'bad' : ''; };
 const coming = () => S.people.filter(p => p.coming);
 const heads = () => coming().reduce((n, p) => n + 1 + p.guests, 0);
+const place = () => S.time + (S.court ? ' · คอร์ด ' + S.court : '');
 const label = p => p.name + (p.guests ? ' +' + p.guests : '');
 const when = () => new Date(S.date + 'T12:00:00+07:00')
   .toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'short', timeZone: 'Asia/Bangkok' });
@@ -105,7 +112,7 @@ const link = () => 'https://liff.line.me/' + LIFF_ID + '?d=' + S.date;
 
 async function api(body) {
   // ไม่ตั้ง Content-Type เพราะ Apps Script ไม่รองรับ CORS preflight
-  const res = await fetch(API_URL, { method: 'POST', body: JSON.stringify({ idToken: liff.getIDToken(), ...body }) });
+  const res = await fetch(API_URL, { method: 'POST', body: JSON.stringify({ idToken: liff.getIDToken(), month: planMonth, ...body }) });
   const data = await res.json();
   if (data.error) throw new Error(data.error);
   return data;
@@ -142,19 +149,20 @@ function stepper(p) {
 
 // ปัดขึ้นเป็นบาทเต็ม คนเก็บเงินจะได้ไม่ขาดทุน
 function bill() {
-  const [court, price] = ['courtFee', 'shuttlePrice'].map(id => Number($(id).value.replace(/,/g, '')));
-  const total = Math.round((court + balls * price) * 100) / 100;
-  if (!(court >= 0 && price >= 0 && total > 0) || !heads()) return null;
+  const [rate, price] = ['rate', 'price'].map(id => Number($(id).value.replace(/,/g, '')));
+  const total = Math.round((S.hours * rate + balls * price) * 100) / 100;
+  if (!(rate >= 0 && price >= 0 && total > 0) || (balls && !price) || !heads()) return null;
   const each = Math.ceil(total / heads());
-  return { court, price, total, each, lines: coming().map(p => ({ name: p.name, n: 1 + p.guests, pay: each * (1 + p.guests) })) };
+  return { rate, price, total, each, lines: coming().map(p => ({ name: p.name, n: 1 + p.guests, pay: each * (1 + p.guests) })) };
 }
+const sum = b => 'สนาม ' + S.hours + ' ชม. × ' + b.rate + ' + ลูก ' + balls + ' × ' + b.price;
 
 function renderBill() {
   const b = bill();
   $('balls').textContent = balls;
   $('lessBalls').disabled = !balls;
   $('bill').replaceChildren(...(b ? [
-    el('p', 'สนาม ' + b.court + ' + ลูก ' + balls + ' × ' + b.price + ' = ' + b.total + ' บาท'),
+    el('p', sum(b) + ' = ' + b.total + ' บาท'),
     el('p', 'คนละ ' + b.each + ' บาท เก็บรวม ' + b.each * heads() + ' บาท'),
     ...b.lines.map(l => {
       const r = el('div', '', { className: 'row' });
@@ -164,21 +172,83 @@ function renderBill() {
   $('khunthong').disabled = !b;
 }
 
-// วันในสัปดาห์: 1=จันทร์ ... 7=อาทิตย์
+const DAYS = ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'];
+const dow = d => new Date(d + 'T12:00:00Z').getUTCDay();
+const monthName = (m, style) => new Date(m + '-15T12:00:00Z').toLocaleDateString('th-TH', { month: style, year: 'numeric', timeZone: 'UTC' });
+const end = p => String((Number(p.start.slice(0, 2)) + p.hours) % 24).padStart(2, '0') + p.start.slice(2);
+const monthDates = () => { const [y, m] = planMonth.split('-').map(Number);
+  return Array.from({ length: new Date(Date.UTC(y, m, 0)).getUTCDate() }, (_, i) => planMonth + '-' + String(i + 1).padStart(2, '0')); };
+
+// วันใหม่ใช้เวลาตามวันเดียวกันของสัปดาห์ที่เลือกไว้แล้ว ไม่ต้องตั้งซ้ำ
+function like(d) {
+  const same = Object.keys(plan).filter(x => dow(x) === dow(d)).sort().pop();
+  return { ...(plan[same] || S.usual[dow(d)] || { start: '19:00', hours: 1 }) };
+}
+function edit(fn) { fn(); dirty = true; renderSettings(); }
+function tap(d) {
+  edit(() => {
+    if (!plan[d]) plan[d] = { ...like(d), hours: 1 };
+    else if (plan[d].hours < 3) plan[d].hours++;
+    else delete plan[d];
+  });
+}
+function tapWeekday(w) {
+  const dates = monthDates().filter(d => dow(d) === w && d >= S.today);
+  edit(() => dates.every(d => plan[d]) ? dates.forEach(d => delete plan[d]) : dates.forEach(d => { plan[d] = plan[d] || like(d); }));
+}
+
+function pick(options, value, name, onchange) {
+  const s = el('select', '', { onchange: () => onchange(s.value) });
+  s.append(...options.map(([v, t]) => el('option', t, { value: v })));
+  s.value = value;
+  s.setAttribute('aria-label', name);
+  return s;
+}
+const TIMES = Array.from({ length: 36 }, (_, i) => String(6 + (i >> 1)).padStart(2, '0') + (i % 2 ? ':30' : ':00')).map(t => [t, t]);
+
+function slip() {
+  const dates = Object.keys(plan).sort();
+  const groups = [1, 2, 3].map(h => [h, dates.filter(d => plan[d].hours === h)]).filter(g => g[1].length);
+  return 'จองคอร์ดแบด ' + monthName(planMonth, 'long') + '\nแก๊งค์รวมญาติ\n' +
+    groups.map(([h, ds]) => '\n' + h + ' ชม. (' + ds.length + ' วัน)\n' +
+      ds.map(d => '• ' + DAYS[dow(d)] + ' ' + Number(d.slice(8)) + '  ' + plan[d].start + '–' + end(plan[d])).join('\n') + '\n').join('') +
+    '\nรวม ' + dates.length + ' วัน ' + dates.reduce((n, d) => n + plan[d].hours, 0) + ' ชม.';
+}
+
 function renderSettings() {
   $('settings').hidden = !S.admin;
   if (!S.admin) return;
-  const c = S.conf || { days: '', time: '–', court: '', courtFee: '', shuttlePrice: '' };
-  const name = new Date(S.month + '-15T12:00:00+07:00').toLocaleDateString('th-TH', { month: 'long', year: 'numeric', timeZone: 'Asia/Bangkok' });
-  $('setTitle').textContent = 'ตั้งค่า ' + name + (S.monthSet ? '' : ' (ยังไม่ได้บันทึก)');
-  $('settings').open = !S.monthSet;
-  $('days').replaceChildren(...['จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส', 'อา'].map((d, i) => {
-    const b = el('button', d, { value: i + 1, onclick: () => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true') });
-    b.setAttribute('aria-pressed', c.days.split(',').includes(String(i + 1)));
+  const dates = Object.keys(plan).sort();
+  $('setTitle').textContent = 'วันตี ' + monthName(planMonth, 'long') + (dirty ? ' (ยังไม่ได้บันทึก)' : '');
+  $('monthTabs').replaceChildren(...S.months.map(m => {
+    const b = el('button', monthName(m, 'short'), { onclick: () => openMonth(m) });
+    b.setAttribute('aria-pressed', m === planMonth);
     return b;
   }));
-  [$('from').value, $('to').value] = c.time.split('–');
-  $('court').value = c.court; $('setFee').value = c.courtFee; $('setPrice').value = c.shuttlePrice;
+  const blanks = Array.from({ length: dow(planMonth + '-01') }, () => el('span', ''));
+  $('cal').replaceChildren(...DAYS.map((t, w) => el('button', t, { className: 'head', onclick: () => tapWeekday(w) })), ...blanks,
+    ...monthDates().map(d => {
+      const b = el('button', Number(d.slice(8)), { disabled: d < S.today, onclick: () => tap(d) });
+      if (plan[d]) b.append(el('small', plan[d].hours + ' ชม.'));
+      b.setAttribute('aria-pressed', !!plan[d]);
+      return b;
+    }));
+  $('planList').replaceChildren(...dates.filter(d => d >= S.today).map(d => {
+    const r = el('div', '', { className: 'row' }), name = DAYS[dow(d)] + ' ' + Number(d.slice(8));
+    r.append(el('span', name), pick(TIMES, plan[d].start, 'เวลาเริ่ม ' + name, v => edit(() => { plan[d].start = v; })),
+      pick([1, 2, 3].map(h => [h, h + ' ชม.']), plan[d].hours, 'จำนวนชั่วโมง ' + name, v => edit(() => { plan[d].hours = Number(v); })));
+    return r;
+  }));
+  $('slip').hidden = dirty || !dates.length;
+  $('slipText').textContent = slip();
+}
+
+async function openMonth(m) {
+  if (m === planMonth) return;
+  if (dirty) return say('บันทึกวันตีก่อนเปลี่ยนเดือน', true);
+  say('กำลังโหลด…');
+  try { show(await api({ action: 'get', date: S.date, month: m })); $('settings').open = true; say(''); }
+  catch (e) { say('เปิดไม่ได้: ' + e.message, true); }
 }
 
 function renderAdmins() {
@@ -196,20 +266,26 @@ async function setAdmin(id, on) {
   if (unsaved) return say('รอบันทึกให้เสร็จก่อน', true);
   say('กำลังบันทึก…');
   try {
-    show(await api({ action: 'admin', date: S.date, month: S.month, id, on }));
+    show(await api({ action: 'admin', date: S.date, id, on }));
     say(on ? 'ตั้งแอดมินแล้ว' : 'ถอดแอดมินแล้ว');
   } catch (e) { say('ยังไม่ได้บันทึก: ' + e.message, true); }
 }
 
 function show(data) {
   S = data;
+  if (S.admin && !dirty) {
+    planMonth = S.month;
+    plan = Object.fromEntries(S.days.map(({ date, ...p }) => [date, p]));
+  }
   $('app').hidden = false;
   $('session').hidden = !S.date;
   renderSettings();
   renderAdmins();
-  if (!S.date) return say(S.admin ? 'เลือกวันตีแบด แล้วกดบันทึก' : 'ยังไม่มีนัดตีแบด');
-  $('courtFee').value = S.courtFee;
-  $('shuttlePrice').value = S.shuttlePrice;
+  if (!S.date) { $('settings').open = true; return say(S.admin ? 'เลือกวันตีแบด แล้วกดบันทึก' : 'ยังไม่มีนัดตีแบด'); }
+  $('court').value = S.court;
+  $('rate').value = S.rate ?? '';
+  $('price').value = S.price ?? '';
+  balls = S.balls || 0;
   render();
   say(S.people[0].coming === null ? 'กดมา หรือไม่มา ได้เลย' : '');
 }
@@ -217,7 +293,7 @@ function show(data) {
 function render() {
   const me = S.people[0];
   $('when').textContent = '🏸 ' + when();
-  $('where').textContent = S.time + ' · ' + S.court;
+  $('where').textContent = place();
   $('yes').setAttribute('aria-pressed', me.coming === true);
   $('no').setAttribute('aria-pressed', me.coming === false);
   $('myGuests').replaceChildren(el('span', 'พาเพื่อนมา'), stepper(me));
@@ -252,16 +328,27 @@ $('saveMonth').onclick = async () => {
   $('saveMonth').disabled = true;
   say('กำลังบันทึก…');
   try {
-    show(await api({ action: 'month', month: S.month, conf: {
-      days: [...document.querySelectorAll('#days [aria-pressed=true]')].map(b => b.value).join(','),
-      time: $('from').value + '–' + $('to').value, court: $('court').value,
-      courtFee: $('setFee').value.replace(/,/g, '') || NaN, shuttlePrice: $('setPrice').value.replace(/,/g, '') || NaN } }));
-    say('บันทึกเดือนนี้แล้ว');
+    const data = await api({ action: 'month', month: planMonth, date: S.date in plan ? S.date : '',
+      days: Object.entries(plan).map(([date, p]) => ({ date, ...p })) });
+    dirty = false;
+    show(data);
+    $('settings').open = true;
+    say('บันทึกวันตีแล้ว ดูใบส่งคอร์ดด้านล่าง');
+    $('slip').scrollIntoView();
   } catch (e) { say('ยังไม่ได้บันทึก: ' + e.message, true); }
   $('saveMonth').disabled = false;
-  scrollTo(0, 0);
 };
-$('courtFee').oninput = $('shuttlePrice').oninput = renderBill;
+$('slipSend').onclick = () => send([{ type: 'text', text: slip() }]);
+$('slipCopy').onclick = async () => {
+  try { await navigator.clipboard.writeText(slip()); say('คัดลอกแล้ว'); }
+  catch (e) { say('คัดลอกไม่ได้ กดค้างที่ข้อความแทน', true); }
+};
+$('court').onchange = async () => {
+  say('กำลังบันทึก…');
+  try { S.court = (await api({ action: 'court', date: S.date, court: $('court').value })).court; render(); say('บันทึกคอร์ดแล้ว'); }
+  catch (e) { say('ยังไม่ได้บันทึก: ' + e.message, true); }
+};
+$('rate').oninput = $('price').oninput = renderBill;
 $('moreBalls').onclick = () => { balls++; renderBill(); };
 $('lessBalls').onclick = () => { balls--; renderBill(); };
 
@@ -271,19 +358,22 @@ $('invite').onclick = () => send([{
     body: { type: 'box', layout: 'vertical', spacing: 'sm', contents: [
       { type: 'text', text: 'แก๊งค์รวมญาติ', size: 'sm', color: '#1d6b45' },
       { type: 'text', text: '🏸 ' + when(), weight: 'bold', size: 'xl', wrap: true },
-      { type: 'text', text: S.time + ' · ' + S.court, wrap: true, color: '#5a6b60' }] },
+      { type: 'text', text: S.time, wrap: true, color: '#5a6b60' }] },
     footer: { type: 'box', layout: 'vertical', contents: [
       { type: 'button', style: 'primary', color: '#1d6b45', action: { type: 'uri', label: 'ลงชื่อ', uri: link() } }] } },
 }]);
 
 $('summary').onclick = () => send([{ type: 'text', text:
-  '🏸 ตีแบด ' + when() + ' ' + S.time + '\n' + S.court + '\nมา ' + heads() + ' คน\n' +
+  '🏸 ตีแบด ' + when() + '\n' + place() + '\nมา ' + heads() + ' คน\n' +
   coming().map(p => '• ' + label(p)).join('\n') + '\n\nลงชื่อ/แก้: ' + link() }], true);
 
-$('khunthong').onclick = () => {
+$('khunthong').onclick = async () => {
   const b = bill();
+  say('กำลังบันทึกยอด…');
+  try { await api({ action: 'bill', date: S.date, rate: b.rate, balls, price: b.price }); }
+  catch (e) { return say('ยังไม่ได้บันทึกยอด: ' + e.message, true); }
   send([
-    { type: 'text', text: '🏸 ค่าแบด ' + when() + '\nสนาม ' + b.court + ' + ลูก ' + balls + ' × ' + b.price + '\nรวม ' + b.total + ' บาท คนละ ' + b.each + '\n' +
+    { type: 'text', text: '🏸 ค่าแบด ' + when() + '\n' + sum(b) + '\nรวม ' + b.total + ' บาท คนละ ' + b.each + '\n' +
       b.lines.map(l => '• ' + l.name + (l.n > 1 ? ' (' + l.n + ' คน)' : '') + ' ' + l.pay).join('\n') },
     { type: 'text', text: 'ขุนทอง' }], true);
 };
