@@ -78,6 +78,11 @@
       </div>
       <button class="full main" id="saveMonth">บันทึกเดือนนี้</button>
     </details>
+    <details id="admins" hidden>
+      <summary>แอดมินคนอื่น</summary>
+      <p>แอดมินแก้รายชื่อ ตั้งค่าเดือน และคิดเงินได้ ต้องแอด bot เป็นเพื่อนถึงจะได้รับเตือน</p>
+      <div id="adminList"></div>
+    </details>
   </div>
 </main>
 <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
@@ -176,11 +181,32 @@ function renderSettings() {
   $('court').value = c.court; $('setFee').value = c.courtFee; $('setPrice').value = c.shuttlePrice;
 }
 
+function renderAdmins() {
+  $('admins').hidden = !S.coAdmins;
+  if (!S.coAdmins) return;
+  const others = S.people.filter(p => p.id !== 'me');
+  $('adminList').replaceChildren(...(others.length ? others.map(p => {
+    const on = S.coAdmins.includes(p.id), r = el('div', '', { className: 'row' });
+    r.append(el('span', p.name + (on ? ' (แอดมิน)' : '')), el('button', on ? 'ถอด' : 'ตั้งเป็นแอดมิน', { onclick: () => setAdmin(p.id, !on) }));
+    return r;
+  }) : [el('p', 'ให้คนนั้นกดลงชื่อก่อน 1 ครั้ง ชื่อจะขึ้นตรงนี้')]));
+}
+
+async function setAdmin(id, on) {
+  if (unsaved) return say('รอบันทึกให้เสร็จก่อน', true);
+  say('กำลังบันทึก…');
+  try {
+    show(await api({ action: 'admin', date: S.date, month: S.month, id, on }));
+    say(on ? 'ตั้งแอดมินแล้ว' : 'ถอดแอดมินแล้ว');
+  } catch (e) { say('ยังไม่ได้บันทึก: ' + e.message, true); }
+}
+
 function show(data) {
   S = data;
   $('app').hidden = false;
   $('session').hidden = !S.date;
   renderSettings();
+  renderAdmins();
   if (!S.date) return say(S.admin ? 'ตั้งวันตีแบดของเดือนก่อน' : 'ยังไม่มีนัดตีแบด');
   $('courtFee').value = S.courtFee;
   $('shuttlePrice').value = S.shuttlePrice;
