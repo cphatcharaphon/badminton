@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ตีแบด แก๊งค์รวมญาติ</title>
+<style>
+  :root { --ink:#17301f; --mute:#5a6b60; --court:#1d6b45; --line:#d5dfd8; --bg:#f4f7f5; --card:#fff; --bad:#a3341f; }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:17px/1.5 -apple-system,"Noto Sans Thai","Sarabun",sans-serif; }
+  header { background:var(--court); color:#fff; padding:20px 16px; }
+  h1 { margin:0; font-size:24px; } header p { margin:2px 0 0; }
+  main { padding:16px; max-width:520px; margin:auto; }
+  section, details { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
+  h2 { margin:0 0 8px; font-size:18px; }
+  button { font:inherit; min-height:48px; border-radius:10px; border:1px solid var(--line); background:#fff; color:var(--ink); padding:8px 14px; }
+  button:disabled { opacity:.4; }
+  button:focus-visible, input:focus-visible { outline:3px solid #e0a100; outline-offset:2px; }
+  .two { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .two button { min-height:60px; font-size:20px; font-weight:600; }
+  [aria-pressed=true], .main { background:var(--court); border-color:var(--court); color:#fff; }
+  .row { display:flex; align-items:center; gap:8px; padding:8px 0; border-top:1px solid var(--line); }
+  .row:first-child { border-top:0; } .row > span:first-child { flex:1; min-width:0; overflow-wrap:anywhere; }
+  .step { display:flex; align-items:center; gap:4px; } .step button { width:48px; padding:0; font-size:22px; }
+  .step output { width:28px; text-align:center; font-weight:600; }
+  #myGuests { border:0; margin-top:8px; }
+  summary { font-size:18px; font-weight:600; min-height:32px; } details label { display:block; margin-top:10px; }
+  .days { display:grid; grid-template-columns:repeat(7,1fr); gap:6px; } .days button { padding:0; }
+  .full { width:100%; margin-top:10px; }
+  input { font:inherit; font-size:22px; width:100%; min-height:52px; padding:8px 12px; border:1px solid var(--line); border-radius:10px; }
+  #msg { min-height:26px; color:var(--mute); margin:0 0 8px; } #msg.bad { color:var(--bad); }
+</style>
+</head>
+<body>
+<header><p>แก๊งค์รวมญาติ</p><h1 id="when">ลงชื่อตีแบด</h1><p id="where"></p></header>
+<main>
+  <p id="msg" role="status">กำลังโหลด…</p>
+  <div id="app" hidden>
+    <div id="session">
+    <section>
+      <div class="two"><button id="yes">มา</button><button id="no">ไม่มา</button></div>
+      <div class="row" id="myGuests"></div>
+    </section>
+    <section><h2 id="count"></h2><div id="list"></div></section>
+    <div id="admin" hidden>
+      <section>
+        <h2>ส่งเข้ากลุ่ม</h2>
+        <button class="full main" id="invite">แชร์ปุ่มลงชื่อ</button>
+        <button class="full" id="summary">แชร์รายชื่อวันนี้</button>
+      </section>
+      <section>
+        <h2>คิดเงิน</h2>
+        <div class="row"><span>ใช้ลูกไป (ลูก)</span><span class="step">
+          <button id="lessBalls" aria-label="ลดจำนวนลูก">−</button><output id="balls">0</output><button id="moreBalls" aria-label="เพิ่มจำนวนลูก">+</button>
+        </span></div>
+        <div class="two">
+          <label>ค่าสนาม (บาท)<input id="courtFee" inputmode="decimal" autocomplete="off"></label>
+          <label>ลูกละ (บาท)<input id="shuttlePrice" inputmode="decimal" autocomplete="off"></label>
+        </div>
+        <div id="bill"></div>
+        <button class="full main" id="khunthong" disabled>เรียกขุนทอง</button>
+      </section>
+    </div>
+    </div>
+    <details id="settings" hidden>
+      <summary id="setTitle"></summary>
+      <p>ตีวันไหนบ้าง</p>
+      <div class="days" id="days"></div>
+      <div class="two">
+        <label>เริ่ม<input id="from" type="time"></label>
+        <label>เลิก<input id="to" type="time"></label>
+      </div>
+      <label>สนาม<input id="court" maxlength="60" autocomplete="off"></label>
+      <div class="two">
+        <label>ค่าสนามต่อครั้ง<input id="setFee" inputmode="decimal" autocomplete="off"></label>
+        <label>ราคาลูกละ<input id="setPrice" inputmode="decimal" autocomplete="off"></label>
+      </div>
+      <button class="full main" id="saveMonth">บันทึกเดือนนี้</button>
+    </details>
+  </div>
+</main>
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<script>
+const LIFF_ID = '2013442975-kCODr8b5';
+const API_URL = 'https://script.google.com/macros/s/AKfycbz1l3W1BGq11CJ8XDNbE0-6VENUhOA2XH3RASgBIsrlJlbXIIakzII-as-A92-JAnjKtA/exec';
+
+const $ = id => document.getElementById(id);
+let S, unsaved = 0, balls = 0;
+const timers = {};
+
+const el = (tag, text, props) => Object.assign(document.createElement(tag), { textContent: text }, props);
+const say = (text, bad) => { $('msg').textContent = text; $('msg').className = bad ? 'bad' : ''; };
+const coming = () => S.people.filter(p => p.coming);
+const heads = () => coming().reduce((n, p) => n + 1 + p.guests, 0);
+const label = p => p.name + (p.guests ? ' +' + p.guests : '');
+const when = () => new Date(S.date + 'T12:00:00+07:00')
+  .toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'short', timeZone: 'Asia/Bangkok' });
+const link = () => 'https://liff.line.me/' + LIFF_ID + '?d=' + S.date;
+
+async function api(body) {
+  // ไม่ตั้ง Content-Type เพราะ Apps Script ไม่รองรับ CORS preflight
+  const res = await fetch(API_URL, { method: 'POST', body: JSON.stringify({ idToken: liff.getIDToken(), ...body }) });
+  const data = await res.json();
+  if (data.error) throw new Error(data.error);
+  return data;
+}
+
+// แสดงผลทันที แล้วรอให้หยุดกดก่อนค่อยบันทึกครั้งเดียว
+function change(p, isComing, guests) {
+  p.coming = isComing;
+  p.guests = isComing ? Math.max(0, Math.min(10, guests)) : 0;
+  render();
+  say('กำลังบันทึก…');
+  if (timers[p.id]) clearTimeout(timers[p.id]); else unsaved++;
+  timers[p.id] = setTimeout(async () => {
+    delete timers[p.id];
+    try {
+      const fresh = await api({ action: 'save', date: S.date, id: p.id, coming: p.coming, guests: p.guests });
+      if (--unsaved === 0) { S = fresh; render(); say('บันทึกแล้ว'); }
+    } catch (e) {
+      unsaved--;
+      say('ยังไม่ได้บันทึก: ' + e.message, true);
+    }
+  }, 500);
+}
+
+function stepper(p) {
+  const box = el('span', '', { className: 'step' });
+  const minus = el('button', '−', { disabled: !p.guests, onclick: () => change(p, true, p.guests - 1) });
+  const plus = el('button', '+', { disabled: p.guests >= 10, onclick: () => change(p, true, p.guests + 1) });
+  minus.setAttribute('aria-label', 'ลดเพื่อนของ ' + p.name);
+  plus.setAttribute('aria-label', 'เพิ่มเพื่อนของ ' + p.name);
+  box.append(minus, el('output', p.guests), plus);
+  return box;
+}
+
+// ปัดขึ้นเป็นบาทเต็ม คนเก็บเงินจะได้ไม่ขาดทุน
+function bill() {
+  const [court, price] = ['courtFee', 'shuttlePrice'].map(id => Number($(id).value.replace(/,/g, '')));
+  const total = Math.round((court + balls * price) * 100) / 100;
+  if (!(court >= 0 && price >= 0 && total > 0) || !heads()) return null;
+  const each = Math.ceil(total / heads());
+  return { court, price, total, each, lines: coming().map(p => ({ name: p.name, n: 1 + p.guests, pay: each * (1 + p.guests) })) };
+}
+
+function renderBill() {
+  const b = bill();
+  $('balls').textContent = balls;
+  $('lessBalls').disabled = !balls;
+  $('bill').replaceChildren(...(b ? [
+    el('p', 'สนาม ' + b.court + ' + ลูก ' + balls + ' × ' + b.price + ' = ' + b.total + ' บาท'),
+    el('p', 'คนละ ' + b.each + ' บาท เก็บรวม ' + b.each * heads() + ' บาท'),
+    ...b.lines.map(l => {
+      const r = el('div', '', { className: 'row' });
+      r.append(el('span', l.name + (l.n > 1 ? ' (' + l.n + ' คน)' : '')), el('strong', l.pay));
+      return r;
+    })] : []));
+  $('khunthong').disabled = !b;
+}
+
+// วันในสัปดาห์: 1=จันทร์ ... 7=อาทิตย์
+function renderSettings() {
+  $('settings').hidden = !S.admin;
+  if (!S.admin) return;
+  const c = S.conf || { days: '', time: '–', court: '', courtFee: '', shuttlePrice: '' };
+  const name = new Date(S.month + '-15T12:00:00+07:00').toLocaleDateString('th-TH', { month: 'long', year: 'numeric', timeZone: 'Asia/Bangkok' });
+  $('setTitle').textContent = 'ตั้งค่า ' + name + (S.monthSet ? '' : ' (ยังไม่ได้บันทึก)');
+  $('settings').open = !S.monthSet;
+  $('days').replaceChildren(...['จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส', 'อา'].map((d, i) => {
+    const b = el('button', d, { value: i + 1, onclick: () => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true') });
+    b.setAttribute('aria-pressed', c.days.split(',').includes(String(i + 1)));
+    return b;
+  }));
+  [$('from').value, $('to').value] = c.time.split('–');
+  $('court').value = c.court; $('setFee').value = c.courtFee; $('setPrice').value = c.shuttlePrice;
+}
+
+function show(data) {
+  S = data;
+  $('app').hidden = false;
+  $('session').hidden = !S.date;
+  renderSettings();
+  if (!S.date) return say(S.admin ? 'ตั้งวันตีแบดของเดือนก่อน' : 'ยังไม่มีนัดตีแบด');
+  $('courtFee').value = S.courtFee;
+  $('shuttlePrice').value = S.shuttlePrice;
+  render();
+  say(S.people[0].coming === null ? 'กดมา หรือไม่มา ได้เลย' : '');
+}
+
+function render() {
+  const me = S.people[0];
+  $('when').textContent = '🏸 ' + when();
+  $('where').textContent = S.time + ' · ' + S.court;
+  $('yes').setAttribute('aria-pressed', me.coming === true);
+  $('no').setAttribute('aria-pressed', me.coming === false);
+  $('myGuests').replaceChildren(el('span', 'พาเพื่อนมา'), stepper(me));
+  $('count').textContent = 'มาแล้ว ' + heads() + ' คน';
+  $('list').replaceChildren(...S.people.filter(p => p.coming || (S.admin && p.id !== 'me')).map(p => {
+    const r = el('div', '', { className: 'row' });
+    r.append(el('span', p.coming ? label(p) : p.name + (p.coming === false ? ' (ไม่มา)' : ' (ยังไม่ตอบ)')));
+    if (S.admin && p.id !== 'me') {
+      if (p.coming) r.append(stepper(p));
+      r.append(el('button', p.coming ? 'เอาออก' : 'มา', { onclick: () => change(p, !p.coming, 0) }));
+    }
+    return r;
+  }));
+  $('admin').hidden = !S.admin;
+  renderBill();
+}
+
+async function send(messages, direct) {
+  if (unsaved) return say('รอบันทึกให้เสร็จก่อน', true);
+  try {
+    const ctx = liff.getContext();
+    if (direct && ctx && ['group', 'room'].includes(ctx.type)) await liff.sendMessages(messages);
+    else if (!await liff.shareTargetPicker(messages, { isMultiple: false })) return say('ยังไม่ได้ส่ง');
+    say('ส่งแล้ว');
+  } catch (e) { say('ส่งไม่ได้: ' + e.message, true); }
+}
+
+$('yes').onclick = () => change(S.people[0], true, S.people[0].guests);
+$('no').onclick = () => change(S.people[0], false, 0);
+$('saveMonth').onclick = async () => {
+  if (unsaved) return say('รอบันทึกให้เสร็จก่อน', true);
+  $('saveMonth').disabled = true;
+  say('กำลังบันทึก…');
+  try {
+    show(await api({ action: 'month', month: S.month, conf: {
+      days: [...document.querySelectorAll('#days [aria-pressed=true]')].map(b => b.value).join(','),
+      time: $('from').value + '–' + $('to').value, court: $('court').value,
+      courtFee: $('setFee').value.replace(/,/g, '') || NaN, shuttlePrice: $('setPrice').value.replace(/,/g, '') || NaN } }));
+    say('บันทึกเดือนนี้แล้ว');
+  } catch (e) { say('ยังไม่ได้บันทึก: ' + e.message, true); }
+  $('saveMonth').disabled = false;
+  scrollTo(0, 0);
+};
+$('courtFee').oninput = $('shuttlePrice').oninput = renderBill;
+$('moreBalls').onclick = () => { balls++; renderBill(); };
+$('lessBalls').onclick = () => { balls--; renderBill(); };
+
+$('invite').onclick = () => send([{
+  type: 'flex', altText: 'ลงชื่อตีแบด ' + when() + ' ' + S.time,
+  contents: { type: 'bubble',
+    body: { type: 'box', layout: 'vertical', spacing: 'sm', contents: [
+      { type: 'text', text: 'แก๊งค์รวมญาติ', size: 'sm', color: '#1d6b45' },
+      { type: 'text', text: '🏸 ' + when(), weight: 'bold', size: 'xl', wrap: true },
+      { type: 'text', text: S.time + ' · ' + S.court, wrap: true, color: '#5a6b60' }] },
+    footer: { type: 'box', layout: 'vertical', contents: [
+      { type: 'button', style: 'primary', color: '#1d6b45', action: { type: 'uri', label: 'ลงชื่อ', uri: link() } }] } },
+}]);
+
+$('summary').onclick = () => send([{ type: 'text', text:
+  '🏸 ตีแบด ' + when() + ' ' + S.time + '\n' + S.court + '\nมา ' + heads() + ' คน\n' +
+  coming().map(p => '• ' + label(p)).join('\n') + '\n\nลงชื่อ/แก้: ' + link() }], true);
+
+$('khunthong').onclick = () => {
+  const b = bill();
+  send([
+    { type: 'text', text: '🏸 ค่าแบด ' + when() + '\nสนาม ' + b.court + ' + ลูก ' + balls + ' × ' + b.price + '\nรวม ' + b.total + ' บาท คนละ ' + b.each + '\n' +
+      b.lines.map(l => '• ' + l.name + (l.n > 1 ? ' (' + l.n + ' คน)' : '') + ' ' + l.pay).join('\n') },
+    { type: 'text', text: 'ขุนทอง' }], true);
+};
+
+(async () => {
+  try {
+    await liff.init({ liffId: LIFF_ID, withLoginOnExternalBrowser: true });
+    if (!liff.isLoggedIn()) return;
+    const q = new URLSearchParams(location.search);
+    show(await api({ action: 'get', date: q.get('d') || '', month: q.get('m') || '' }));
+  } catch (e) { say('เปิดไม่ได้: ' + e.message, true); }
+})();
+</script>
+</body>
+</html>
