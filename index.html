@@ -207,7 +207,7 @@ function show(data) {
   $('session').hidden = !S.date;
   renderSettings();
   renderAdmins();
-  if (!S.date) return say(S.admin ? 'ตั้งวันตีแบดของเดือนก่อน' : 'ยังไม่มีนัดตีแบด');
+  if (!S.date) return say(S.admin ? 'เลือกวันตีแบด แล้วกดบันทึก' : 'ยังไม่มีนัดตีแบด');
   $('courtFee').value = S.courtFee;
   $('shuttlePrice').value = S.shuttlePrice;
   render();
